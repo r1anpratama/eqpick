@@ -86,7 +86,6 @@ def figures(d, folder, out, pending):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import numpy as np
-    from scipy.signal import butter, sosfiltfilt
     s, rows = d["summary"], d["rows"]
     origin = dt.datetime.fromisoformat(f"{s['date']}T{s['time']}0")
 
@@ -130,7 +129,7 @@ def figures(d, folder, out, pending):
     save(fig, "fig1_station_map.png")
 
     # 2 record section
-    sos, size = {}, rows[-1]["dist"] / 45
+    size = rows[-1]["dist"] / 45
     end = max(max(p["t"] for ph, p in r["picks"].items() if ph != "F") + rel(r) for r in rows) + 15
     fig, ax = plt.subplots(figsize=(3.1, height))
     named = -math.inf
@@ -139,12 +138,9 @@ def figures(d, folder, out, pending):
         if tr is None:
             continue
         t, a, _ = tr
-        fs = round(1 / (t[1] - t[0]))
-        if fs not in sos:
-            sos[fs] = butter(4, [1, 10], "band", fs=fs, output="sos")
         t = t + rel(r)
         m = (t > -5) & (t < end)
-        a = sosfiltfilt(sos[fs], a)[m]
+        a = a[m]
         ax.plot(t[m], r["dist"] + size * a / np.abs(a).max(), "k", lw=0.25)
         for ph, c in COLORS.items():
             if ph in r["picks"]:
