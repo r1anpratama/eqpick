@@ -1,0 +1,5 @@
+env/
+miniforge/
+example/
+data/
+__pycache__/

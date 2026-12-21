@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Starts eqpick with the programs that install.sh put in env/
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+export PATH="$root/env/bin:$PATH" PYTHONPATH="$root" PYTHONNOUSERSITE=1 SEISBENCH_CACHE_ROOT="$root/env/seisbench"
+exec python -m eqpick "$@"

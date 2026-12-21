@@ -1,0 +1,17 @@
+# Everything eqpick needs. install.sh puts it in the folder env/
+channels: [conda-forge, nodefaults]
+dependencies:
+  - python=3.12
+  - pip
+  - tk=8.6.13=xft*   # with modern fonts
+  - numpy
+  - scipy
+  - matplotlib-base
+  - obspy              # AR-AIC picker
+  - pytorch-cpu        # for SeisBench; from conda, because pip would add several GB of GPU libraries
+  - sac                # Seismic Analysis Code, the successor of SAC2000
+  - gfortran           # builds HYPO71PC from third_party/hypo71pc
+  - pandoc             # Word report
+  - pip:
+      - customtkinter
+      - seisbench      # PhaseNet and EQTransformer
