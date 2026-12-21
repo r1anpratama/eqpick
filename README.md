@@ -65,7 +65,7 @@ rm ~/.local/bin/eqpick ~/.local/share/applications/eqpick.desktop          # rem
 | 💾 **Save picks** | Saved after every change. Keep copies of different versions, and open them again |
 | 🎚️ **Filters** | Low-pass, band-pass and high-pass with the corners of SeisComP's picker, or your own |
 | 📈 **Real SAC** | One button opens the station in SAC's own `ppk` window and reads your picks back |
-| 🤖 **Six automatic pickers** | STA/LTA, STA/LTA + AIC, kurtosis, AR-AIC, **PhaseNet**, **EQTransformer** |
+| 🤖 **Six automatic pickers** | STA/LTA, STA/LTA + AIC, kurtosis, AR-AIC, **PhaseNet**, **EQTransformer**. See the picks on the waveforms, and the probability curves of the AI |
 | 🔗 **Association** | Keeps only the picks that fit one earthquake |
 | 📍 **Two locators** | **HYPO71PC**, and a grid search with the EDT likelihood that NonLinLoc uses |
 | 📏 **Magnitudes** | MD from the coda length, ML from Wood-Anderson amplitudes |
@@ -97,7 +97,7 @@ flowchart LR
 | `Delete` | remove the nearest pick | drag a line | move the pick |
 | `Ctrl+S` | save, and show where | `Ctrl+Shift+S` `Ctrl+O` | save a copy, open a copy |
 
-**2 · Compare with the machines.** All six methods run over all stations. Your manual picks are never changed.
+**2 · Compare with the machines.** All six methods run over all stations. Click a method to see its picks (solid lines) next to yours (dashed), and for the AI methods the probability of P, S and, with EQTransformer, the earthquake. Your manual picks are never changed.
 
 ![Automatic picking](docs/automatic.png)
 
@@ -128,7 +128,7 @@ The easiest start for `model.inp` is `example/model.inp`, which the installer cr
   5.500  4.000                            layer: P velocity in km/s, depth of its top in km
 ```
 
-Your work is saved in the same folder: `manual_picks.json`, `picks.hpf` (the same picks for HYPO71), `auto_picks.json`, `solutions.json` and `report/`.
+Your work is saved in the same folder: `manual_picks.json`, `picks.hpf` (the same picks for HYPO71), `auto_picks.json`, `probability_*.npz` (the AI curves), `solutions.json` and `report/`.
 
 ## ⚠️ Good to know
 

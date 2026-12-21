@@ -12,6 +12,8 @@ import glob
 import importlib.util
 import json
 import os
+import tempfile
+import zipfile
 
 import numpy as np
 from scipy.signal import butter, sosfilt
@@ -24,6 +26,7 @@ BAND = (1.0, 10.0)                  # Hz, causal filter: no energy is moved in f
 STA, LTA, ON, OFF = 0.5, 10.0, 5.0, 2.0
 AI_WEIGHTS = "original"             # SeisBench weight set
 AI_THRESHOLD = 0.3
+AI_DT = 0.01                        # s, both models work at 100 samples per second
 
 
 def _has(*mods):
@@ -193,24 +196,37 @@ def ai_model(method):
 
 
 def pick_ai(g, model):
+    """-> (candidates, {"P", "S" and, with EQTransformer, "Detection": probability in percent, every AI_DT from the first sample})"""
     import obspy
     t0 = obspy.UTCDateTime(ref_datetime(g["ref"])) + g["b"]
     st = obspy.Stream([obspy.Trace(g[c].astype("float32"), dict(network="XX", station="X", channel="HH" + c, starttime=t0,
                                                                delta=round(g["delta"], 6))) for c in "ZNE" if c in g])
-    res = model.classify(st, P_threshold=AI_THRESHOLD, S_threshold=AI_THRESHOLD)
-    return [(p.phase, g["b"] + (p.peak_time - t0), float(p.peak_value)) for p in getattr(res, "picks", res)]
+    prob = model.annotate(st)
+    res = model.classify_aggregate(prob, dict(P_threshold=AI_THRESHOLD, S_threshold=AI_THRESHOLD))
+    curves = {}
+    for tr in prob:
+        name = tr.stats.channel.split("_")[-1]
+        if name != "N":                                                       # noise = 1 - P - S
+            c = curves.setdefault(name, np.zeros(int(len(g["Z"]) * g["delta"] / AI_DT) + 1, "uint8"))
+            i = max(0, round((tr.stats.starttime - t0) / AI_DT))
+            v = np.nan_to_num(np.asarray(tr.data))[:len(c) - i]
+            c[i:i + len(v)] = np.round(100 * v)
+    return [(p.phase, g["b"] + (p.peak_time - t0), float(p.peak_value)) for p in res.picks], curves
 
 
 # --------------------------------------------------------------------------
 # run, associate, store
 # --------------------------------------------------------------------------
 def run(method, groups, coords, tt, progress=lambda i, n: None):
-    """-> dict(raw, used, picks): the associated picks, in the layout of PickStore.data"""
+    """-> dict(raw, used, picks, curves): the associated picks, in the layout of PickStore.data, and the probability curves of AI"""
     model = ai_model(method) if method in AI else None
-    arr = []
+    arr, curves = [], {}
     for i, (key, g) in enumerate(groups.items()):
         progress(i, len(groups))
-        cand = pick_ai(g, model) if model else pick_ar(g) if method == "AR-AIC" else pick_conventional(g, method)
+        if model:
+            cand, curves[key] = pick_ai(g, model)
+        else:
+            cand = pick_ar(g) if method == "AR-AIC" else pick_conventional(g, method)
         base = ref_datetime(g["ref"]).timestamp()
         for phase, t, q in cand:
             onset, w = quality(q, method in AI)
@@ -222,7 +238,7 @@ def run(method, groups, coords, tt, progress=lambda i, n: None):
         d = picks.setdefault(a["key"], dict(sta=g["sta"], ref=list(g["ref"]), picks={}))
         d["picks"][a["phase"]] = dict(t=round(a["t"] - ref_datetime(g["ref"]).timestamp(), 4), onset=a["onset"], pol="",
                                       w=a["w"], q=a["q"])
-    return dict(raw=len(arr), used=len(event), picks=picks)
+    return dict(raw=len(arr), used=len(event), picks=picks, curves=curves)
 
 
 def store_path(folder):
@@ -237,9 +253,28 @@ def load_store(folder):
         return {}
 
 
+def curves_path(folder, method):
+    return os.path.join(folder, f"probability_{method.lower()}.npz")
+
+
+def load_curves(folder, method):
+    """{station.location: {curve: percent}} as pick_ai made them; empty when this method was not used here yet"""
+    out = {}
+    try:
+        with np.load(curves_path(folder, method)) as z:
+            for name in z.files:
+                key, curve = name.split("|")
+                out.setdefault(key, {})[curve] = z[name]
+    except (OSError, ValueError, zipfile.BadZipFile):                         # no file, or a damaged one: picking again replaces it
+        return {}
+    return out
+
+
 def save_result(folder, method, result):
+    if result["curves"]:
+        np.savez_compressed(curves_path(folder, method), **{f"{k}|{c}": v for k, d in result["curves"].items() for c, v in d.items()})
     d = load_store(folder)
-    d[method] = result
+    d[method] = {k: v for k, v in result.items() if k != "curves"}
     with open(store_path(folder), "w") as f:
         json.dump(d, f, indent=1)
 
@@ -269,4 +304,7 @@ if __name__ == "__main__":
     x = np.random.default_rng(0).normal(0, 1, 3000)                            # self-check: onset at sample 1500
     x[1500:] *= 12
     assert abs(_aic(x[1000:1700]) - 500) < 15 and abs(_triggers(_ratio(x ** 2, 0.01, 0.5, 8))[0] - 1500) < 60
+    with tempfile.TemporaryDirectory() as d:                                   # the curves go to their own file and come back
+        save_result(d, "PhaseNet", dict(raw=0, used=0, picks={}, curves={"A.00": {"P": np.array([0, 100], "uint8")}}))
+        assert load_curves(d, "PhaseNet")["A.00"]["P"][1] == 100 and "curves" not in load_store(d)["PhaseNet"] and not load_curves(d, "EQTransformer")
     print("autopick: ok")

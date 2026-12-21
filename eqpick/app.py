@@ -6,6 +6,7 @@
 """
 import datetime as dt
 import json
+import math
 import os
 import queue
 import shutil
@@ -24,6 +25,7 @@ from .picks import PickStore, clock, envelope, kpkid, load_copy, parse_kpkid, re
 OK, BAD, WARN = "#16a34a", "#dc2626", "#d97706"
 CONFIG = os.path.expanduser("~/.config/eqpick.json")
 PICK_COL = {"P": "#16a34a", "S": "#dc2626", "F": "#0891b2"}
+CURVES = (("Detection", "earthquake", "#2563eb"), ("P", "P", PICK_COL["P"]), ("S", "S", PICK_COL["S"]))
 # low and high corner in Hz; "" = open.  The band-passes and HP 3 Hz are defaults of SeisComP's picker, HP 0.5 Hz is the example in its
 # manual; it has no low-pass by default, so these two have the upper corners of the band-passes.
 FILTERS = {"LP 2 Hz": ("", "2"), "LP 5 Hz": ("", "5"), "BP 0.7 - 2 Hz": ("0.7", "2"), "BP 1 - 5 Hz": ("1", "5"),
@@ -67,6 +69,7 @@ class TraceView:
         self.key = None
         self.x0 = self.x1 = None          # visible time window; None = whole trace
         self.gain = 1.0
+        self.n = 3                        # panels, one below the other
         self.cache = {}
         self.geom = None
         self.drag = self.pan = self.zbox = None
@@ -134,10 +137,11 @@ class TraceView:
         g = self.geom
         return g["left"] + (t - g["t0"]) / max(g["t1"] - g["t0"], 1e-9) * (g["W"] - g["left"] - g["right"])
 
-    def panel_of(self, y):
+    def window(self, data, b, dt):
+        """the samples in the visible time window, and the x of the first and the last one; a component can be shorter than the others"""
         g = self.geom
-        i = int((y - g["top"]) // g["ph"])
-        return min(max(i, 0), 2)
+        i0, i1 = max(0, math.ceil((g["t0"] - b) / dt - 1e-6)), min(len(data) - 1, math.floor((g["t1"] - b) / dt + 1e-6))
+        return data[i0:max(i0, i1 + 1)], self.t2x(b + i0 * dt), self.t2x(b + i1 * dt)
 
     # ---- drawing ----
     def draw(self):
@@ -158,10 +162,10 @@ class TraceView:
             return
         tmin = min(i["b"] for i in infos)
         tmax = max(i["b"] + i["delta"] * (i["npts"] - 1) for i in infos)
-        t0 = self.x0 if self.x0 is not None else tmin
-        t1 = self.x1 if (self.x1 is not None and self.x1 > t0) else tmax
+        t0 = max(self.x0, tmin) if self.x0 is not None else tmin
+        t1 = min(self.x1, tmax) if (self.x1 is not None and self.x1 > t0) else tmax
         left, right, top, bot = self.LEFT, self.RIGHT, self.TOP, self.BOT
-        ph = (H - top - bot) / 3
+        ph = (H - top - bot) / self.n
         self.geom = dict(t0=t0, t1=t1, tmin=tmin, tmax=tmax, left=left, right=right, top=top, ph=ph, W=W, H=H,
                          ref=infos[0]["ref"], sta=infos[0]["sta"])
         for i, comp in enumerate("ZNE"):
@@ -173,21 +177,20 @@ class TraceView:
                 cv.create_text(left + 10, y0 + ph / 2, anchor="w", text="no file", fill=fg)
                 continue
             info, data = loaded[comp]
-            i0 = max(0, int((t0 - info["b"]) / info["delta"]))
-            seg = data[i0:int((t1 - info["b"]) / info["delta"]) + 1]
+            seg, xa, xb = self.window(data, info["b"], info["delta"])
             if len(seg) < 2:
                 continue
             seg = seg - np.median(seg)                                    # raw counts have an offset
-            lo, hi = envelope(seg, int(W - left - right))
+            lo, hi = envelope(seg, int(xb - xa))
             mx = np.abs(seg).max() or 1.0
             ymid, k, m, lim = y0 + ph / 2, self.gain / mx * (ph / 2 - 6), len(lo), ph / 2 - 3
-            span = (W - left - right) / max(m - 1, 1)
-            pts = [(left + j * span, ymid - max(-lim, min(lim, hi[j] * k))) for j in range(m)]
-            pts += [(left + j * span, ymid - max(-lim, min(lim, lo[j] * k))) for j in range(m - 1, -1, -1)]
+            span = (xb - xa) / max(m - 1, 1)
+            pts = [(xa + j * span, ymid - max(-lim, min(lim, hi[j] * k))) for j in range(m)]
+            pts += [(xa + j * span, ymid - max(-lim, min(lim, lo[j] * k))) for j in range(m - 1, -1, -1)]
             cv.create_polygon([c for p in pts for c in p], fill="#1e293b", outline="#1e293b")
             cv.create_text(W - right - 4, y0 + 10, anchor="e", fill=fg, font=("TkDefaultFont", 9), text=f"peak {mx:.2e}")
         # time axis
-        ya = top + 3 * ph
+        ya = H - bot
         step = 10 ** int(len(str(int(max(t1 - t0, 1)))) - 1)
         for mult in (1, 2, 5, 10):
             if (t1 - t0) / (step * mult) <= 10:
@@ -209,7 +212,7 @@ class TraceView:
         cv.delete("pk")
         if not g:
             return
-        y1, y2 = g["top"] + 2, g["top"] + 3 * g["ph"] - 2
+        y1, y2 = g["top"] + 2, g["H"] - self.BOT - 2
         for n, (method, picks) in enumerate(self.app.auto_picks_of(self.key)):
             for name, p in picks.items():
                 if g["t0"] <= p["t"] <= g["t1"]:
@@ -266,7 +269,7 @@ class TraceView:
         inside = x is not None and self._inside(x)
         cv.configure(cursor="none" if inside else "")
         if inside:
-            cv.create_line(x, g["top"], x, g["top"] + 3 * g["ph"], fill="#f59e0b", tags="xh")
+            cv.create_line(x, g["top"], x, g["H"] - self.BOT, fill="#f59e0b", tags="xh")
             self.app.on_hover(self.x2t(x), g)
 
     def _down(self, e):
@@ -343,7 +346,7 @@ class TraceView:
         if self.zbox is not None and self.geom:
             g = self.geom
             self.cv.delete("zb")
-            self.cv.create_rectangle(self.zbox, g["top"], e.x, g["top"] + 3 * g["ph"], outline="#f59e0b", dash=(4, 3),
+            self.cv.create_rectangle(self.zbox, g["top"], e.x, g["H"] - self.BOT, outline="#f59e0b", dash=(4, 3),
                                      tags="zb")
         self._motion(e)
 
@@ -372,6 +375,15 @@ class TraceView:
             self.draw()
             return
         self.zoom(0.7 if direction > 0 else 1 / 0.7, self.x2t(min(max(x, g["left"]), g["W"] - g["right"])))
+
+    def amp(self, f):
+        self.gain = max(0.1, min(200.0, self.gain * f))
+        self.draw()
+
+    def show_all(self):
+        self.x0 = self.x1 = None
+        self.gain = 1.0
+        self.draw()
 
     def zoom(self, factor, centre=None):
         g = self.geom
@@ -420,9 +432,9 @@ class TraceView:
         elif k == "Right":
             app.pick_nav(1)
         elif k == "Up":
-            app.gain_step(1.25)
+            self.amp(1.25)
         elif k == "Down":
-            app.gain_step(1 / 1.25)
+            self.amp(1 / 1.25)
         elif k == "Prior":
             self.zoom(0.7)
         elif k == "Next":
@@ -430,6 +442,91 @@ class TraceView:
         elif kl in ("home", "r"):
             self.x0 = self.x1 = None
             self.draw()
+
+
+class AutoView(TraceView):
+    """The waveforms with the picks of one automatic method and, for AI, its probability curves.  Only to look at: nothing is picked here."""
+    fit = False                           # True: the next drawing zooms to the picks of the station
+
+    def set_group(self, key, reset=True):
+        self.fit = True
+        super().set_group(key, reset)
+
+    def picks(self):
+        """(manual picks, picks of the chosen method) at this station"""
+        m = self.app.auto_method
+        return self.app.pickstore.get(self.key), self.app.auto[m]["picks"].get(self.key, {"picks": {}})["picks"] if m else {}
+
+    def draw(self):
+        if self.cv.winfo_viewable():                                          # hidden: the tab draws it when it opens
+            t = [d[ph]["t"] for d in self.picks() for ph in "PS" if ph in d]
+            if self.fit and t:
+                self.x0, self.x1 = min(t) - 10, max(min(t) + 50, max(t) + 20)
+            self.fit = False
+            self.curves = self.app.auto_curves(self.key)
+            self.n = 3 if self.curves is None else 4
+            super().draw()
+
+    def draw_picks(self):
+        cv, g = self.cv, self.geom
+        cv.delete("pk")
+        if not g:
+            return
+        if self.curves is not None:
+            self._draw_curves(g["top"] + 3 * g["ph"])
+        y1, y2 = g["top"] + 2, g["H"] - self.BOT - 2
+        method, (manual, found) = self.app.auto_method, self.picks()
+        if method and not found:
+            cv.create_text(g["left"] + 8, y1 + 9, anchor="w", text=f"{method}: no pick kept at this station", fill="#5b6075", tags="pk")
+        for name in "PS":
+            for p, by_hand in ((manual.get(name), True), (found.get(name), False)):
+                if p and g["t0"] <= p["t"] <= g["t1"]:
+                    x, col = self.t2x(p["t"]), PICK_COL[name]
+                    cv.create_line(x, y1, x, y2, fill=col, width=1 if by_hand else 2, dash=(4, 4) if by_hand else (), tags="pk")
+                    if by_hand:
+                        cv.create_text(x + 3, g["top"] + 3 * g["ph"] - (22 if name == "P" else 10), anchor="w", text=f"manual {kpkid(name, p)}", fill=col,
+                                       font=("TkDefaultFont", 8), tags="pk")
+                    else:
+                        value = f"probability {p['q']:.2f}" if method in autopick.AI else f"signal/noise {p['q']:.0f}"
+                        cv.create_text(x + 4, y1 + (9 if name == "P" else 25), anchor="w", text=f"{kpkid(name, p)}   {value}", fill=col,
+                                       font=("TkDefaultFont", 10, "bold"), tags="pk")
+
+    def _draw_curves(self, y0):
+        cv, g, fg = self.cv, self.geom, "#5b6075"
+        left, right, y1, y2 = g["left"], g["W"] - g["right"], y0 + 8, y0 + g["ph"] - 6
+        y = lambda percent: y2 - (y2 - y1) * percent / 100                                                            # noqa: E731
+        cv.create_rectangle(left, y0 + 2, right, y0 + g["ph"] - 2, outline="#d8dbe8", tags="pk")
+        cv.create_text(8, y(65), anchor="w", text="Prob.", fill=fg, font=("TkDefaultFont", 11, "bold"), tags="pk")
+        for v in (0, 100 * autopick.AI_THRESHOLD, 100):
+            cv.create_text(left - 4, y(v), anchor="e", text=f"{v / 100:g}", fill=fg, font=("TkDefaultFont", 8), tags="pk")
+        cv.create_line(left, y(100 * autopick.AI_THRESHOLD), right, y(100 * autopick.AI_THRESHOLD), fill="#9ca3af", dash=(2, 4), tags="pk")
+        if not self.curves:
+            cv.create_text((left + right) / 2, (y1 + y2) / 2, text="No probability curves yet: click Pick automatically.", fill=fg, tags="pk")
+            return
+        x = right - 6
+        for name, label, col in reversed(CURVES):
+            if name not in self.curves:
+                continue
+            seg, xa, xb = self.window(self.curves[name], g["tmin"], autopick.AI_DT)
+            if len(seg) > 1:
+                top = envelope(seg, int(xb - xa))[1]
+                cv.create_line([c for j, v in enumerate(top) for c in (xa + j * (xb - xa) / max(len(top) - 1, 1), y(int(v)))], fill=col,
+                               width=1 if name == "Detection" else 2, tags="pk")
+            x = cv.bbox(cv.create_text(x, y1 + 6, anchor="e", text=label, fill=col, font=("TkDefaultFont", 9, "bold"), tags="pk"))[0] - 10
+
+    def _down(self, e):
+        self._pan_start(e)
+
+    def _dbl(self, e):
+        self.pan = None
+        self.show_all()
+
+    def _right(self, e):
+        pass
+
+    def _key(self, e):
+        if e.keysym in ("Left", "Right", "Up", "Down", "Prior", "Next", "Home", "r", "R"):
+            super()._key(e)
 
 
 # --------------------------------------------------------------------------
@@ -449,12 +546,14 @@ class App(ctk.CTk):
         self.saved = ""                            # when the picks were saved last
         self.loading = False                       # True while the program itself fills the quality boxes
         self.next = dict(onset="I", pol="", w=0)   # onset, motion and weight of the next P or S pick, as in SAC
+        self.auto_method, self.curves = None, {}   # the method shown on the automatic picking page; {AI method: probability curves}
+        self.v_hover = tk.StringVar()              # the time at the mouse
         self.v_dir = tk.StringVar(value=folder or self._saved_dir())
         self.v_model = tk.StringVar(value="model.inp")
         self.pickstore = PickStore("")              # open_folder loads the real one
         self.mono = ("DejaVu Sans Mono", 10)
         self._topbar()
-        self.tabs = ctk.CTkTabview(self)
+        self.tabs = ctk.CTkTabview(self, command=self._show_auto)      # the manual picks may have changed since the page was drawn
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(0, 10))
         self._picking_tab(self.tabs.add("1  Picking"))
         self._auto_tab(self.tabs.add("2  Automatic picking"))
@@ -544,10 +643,11 @@ class App(ctk.CTk):
             messagebox.showerror("Data folder", f"{solutions.PICKS_FILE} is damaged, so this folder was not opened:\n{e}")
             return
         self.pickstore, self.files, self.saved = store, sac.scan_folder(self.folder), ""
-        self.auto = autopick.load_store(self.folder)
+        self.auto, self.auto_method, self.curves = autopick.load_store(self.folder), None, {}
         self.groups = sorted({sac.group_key(f) for f, _, _ in self.files})
         self.view.cache.clear()
-        self.menu.configure(values=self.groups or ["(no SAC files)"])
+        for menu in (self.menu, self.auto_menu):
+            menu.configure(values=self.groups or ["(no SAC files)"])
         self.select(self.groups[0] if self.groups else None)
         self._show_auto()
         folder = self.folder
@@ -602,11 +702,9 @@ class App(ctk.CTk):
         self._button(r, "Save picks  ▾", lambda: self.save_menu.tk_popup(*self.winfo_pointerxy()), 104, main=True)
         self.lbl_count = ctk.CTkLabel(r, text="", text_color="gray")
         self.lbl_count.pack(side="left", padx=10)
-        self.lbl_hover = ctk.CTkLabel(r, text="", font=self.mono)
-        self.lbl_hover.pack(side="left", padx=10)
-        for text, cmd, w in (("Help", lambda: messagebox.showinfo("Picking", PICK_HELP), 56), ("Show all", self._reset_view, 76),
-                             ("Amp +", lambda: self.gain_step(1.5), 58), ("Amp -", lambda: self.gain_step(1 / 1.5), 58)):
-            self._button(r, text, cmd, w, side="right")
+        ctk.CTkLabel(r, textvariable=self.v_hover, font=self.mono).pack(side="left", padx=10)
+        self._button(r, "Help", lambda: messagebox.showinfo("Picking", PICK_HELP), 56, side="right")
+        self._view_buttons(r, lambda: self.view)
         self.v_sticky = tk.BooleanVar()
         self._check(r, "keep picking", self.v_sticky, side="right")
 
@@ -691,15 +789,12 @@ class App(ctk.CTk):
         if self.v_filter.get() != "No filter" and self.band() is None:
             self.status("Filter: type corners in Hz, the low one below the high one.", WARN)
         self.view.draw()
+        self.auto_view.draw()
 
-    def _reset_view(self):
-        self.view.x0 = self.view.x1 = None
-        self.view.gain = 1.0
-        self.view.draw()
-
-    def gain_step(self, f):
-        self.view.gain = max(0.1, min(200.0, self.view.gain * f))
-        self.view.draw()
+    def _view_buttons(self, parent, view):
+        for text, cmd, w in (("Show all", lambda: view().show_all(), 76), ("Amp +", lambda: view().amp(1.5), 58),
+                             ("Amp -", lambda: view().amp(1 / 1.5), 58)):
+            self._button(parent, text, cmd, w, side="right")
 
     def group_files(self, key):
         return {c: f for f, _, c in self.files if sac.group_key(f) == key and c in "ZNE"}
@@ -709,8 +804,9 @@ class App(ctk.CTk):
         return [(m, r["picks"][key]["picks"]) for m, r in self.auto.items() if want in (m, "all methods") and key in r["picks"]]
 
     def select(self, key):
-        self.menu.set(key or "(no SAC files)")
-        self.view.set_group(key)
+        for menu, view in ((self.menu, self.view), (self.auto_menu, self.auto_view)):
+            menu.set(key or "(no SAC files)")
+            view.set_group(key)
         self._load_quality()
         self.refresh_table()
 
@@ -743,7 +839,7 @@ class App(ctk.CTk):
 
     def on_hover(self, t, g):
         p = self.pickstore.get(self.view.key).get("P")
-        self.lbl_hover.configure(text=f"{t:8.2f} s  {clock(g['ref'], t)} UTC" + (f"  P{t - p['t']:+7.2f} s" if p else ""))
+        self.v_hover.set(f"{t:8.2f} s  {clock(g['ref'], t)} UTC" + (f"  P{t - p['t']:+7.2f} s" if p else ""))
 
     # ---- onset, first motion and weight: one box for P, one for S ----
     def _load_quality(self):
@@ -911,7 +1007,8 @@ class App(ctk.CTk):
     # ---------------------------------------------------------------- 2 automatic picking
     def _auto_tab(self, tab):
         ctk.CTkLabel(tab, anchor="w", justify="left", text="Every method searches all stations for P and S. The picks that fit one "
-                     "earthquake are kept (association) and compared with your manual picks, which are never changed.").pack(fill="x", padx=4)
+                     "earthquake are kept (association) and compared with your manual picks, which are never changed. "
+                     "Click a method to see its picks.").pack(fill="x", padx=4)
         r = ctk.CTkFrame(tab, fg_color="transparent")
         r.pack(fill="x", pady=8)
         self.v_method = {}
@@ -923,13 +1020,31 @@ class App(ctk.CTk):
                 ctk.CTkCheckBox(r, text=f"{m} (needs {', '.join(need)})" if need else m, variable=self.v_method[m], width=20,
                                 checkbox_width=18, checkbox_height=18, state="disabled" if need else "normal").pack(side="left", padx=6)
         self._button(r, "Pick automatically", self.auto_run, 150, main=True, side="right")
+        self.auto_head = tk.Label(tab, font=self.mono, bd=0, padx=0, anchor="w", justify="left", bg="#dbdbdb")
+        self.auto_head.pack(fill="x")
         f = ctk.CTkFrame(tab, fg_color="transparent")
-        f.pack(fill="both", expand=True)
+        f.pack(fill="x")
         self.auto_list = self._listbox(f, 120)
+        self.auto_list.configure(height=len(autopick.METHODS))
+        self.auto_list.bind("<<ListboxSelect>>", lambda e: self._auto_click())
+        r = ctk.CTkFrame(tab, fg_color="transparent")
+        r.pack(fill="x", pady=6)
+        self._button(r, "◀", lambda: self.pick_nav(-1), 34)
+        self.auto_menu = ctk.CTkOptionMenu(r, values=[""], width=120, command=self.select)
+        self.auto_menu.pack(side="left", padx=3)
+        self._button(r, "▶", lambda: self.pick_nav(1), 34)
+        ctk.CTkLabel(r, text="Filter").pack(side="left", padx=(12, 4))
+        ctk.CTkOptionMenu(r, variable=self.v_filter, width=140, height=26, values=["No filter", *FILTERS, "Custom"],
+                          command=self._filter_chosen).pack(side="left")
+        ctk.CTkLabel(r, textvariable=self.v_hover, font=self.mono).pack(side="left", padx=10)
+        self._view_buttons(r, lambda: self.auto_view)
+        self.auto_view = AutoView(self, tab)
+        self.auto_view.cache = self.view.cache
         ctk.CTkLabel(tab, anchor="w", justify="left", text_color="gray",
                      text="Difference = automatic minus manual, at stations with both. Weight 0 / 1 / 2 / 3 comes from the AI probability "
                           "(0.8 / 0.6 / 0.45 / less) or the signal-to-noise ratio (20 / 10 / 5 / less). 0 and 1 are I, 2 and 3 are E."
-                     ).pack(fill="x", padx=4, pady=(6, 0))
+                     ).pack(side="bottom", fill="x", padx=4, pady=(6, 0))
+        self.auto_view.cv.pack(fill="both", expand=True)
 
     def auto_run(self):
         todo = [m for m, v in self.v_method.items() if v.get()]
@@ -945,7 +1060,7 @@ class App(ctk.CTk):
         self.work("Automatic picking", go, lambda _: self._auto_done())
 
     def _auto_done(self):
-        self.auto = autopick.load_store(self.folder)
+        self.auto, self.curves = autopick.load_store(self.folder), {}
         self._show_auto()
         self._show_solutions()
         self.view.draw_picks()
@@ -954,15 +1069,38 @@ class App(ctk.CTk):
         self.overlay_menu.configure(values=["no automatic picks", *self.auto, "all methods"])
         lb = self.auto_list
         lb.delete(0, "end")
-        lb.insert("end", f"{'Method':<15}{'found':>6}{'kept':>6}   {'':<3}{'manual':>7}{'auto':>6}{'both':>6}{'median s':>10}{'mean s':>8}"
-                         f"{'std s':>7}{'within 0.5 s':>14}")
+        by_hand = autopick.compare(self.pickstore.data, {})
+        title = "".join(f"     {'%s: %d picked by hand' % (ph, c['n_manual']):<46}" for ph, c in by_hand.items())
+        self.auto_head.configure(text=f"{'':<27}{title}\n{'Method':<15}{'found':>6}{'kept':>6}" + 2 * (
+            f"     {'auto':>4}{'both':>6}{'median s':>10}{'mean s':>8}{'std s':>7}{'in 0.5 s':>11}"))
         for m, r in self.auto.items():
-            for ph, c in autopick.compare(self.pickstore.data, r["picks"]).items():
-                left = f"{m:<15}{r['raw']:>6}{r['used']:>6}" if ph == "P" else " " * 27
-                stat = f"{c['median']:>+10.2f}{c['mean']:>+8.2f}{c['std']:>7.2f}{c['within']:>14.0%}" if c["both"] else ""
-                lb.insert("end", f"{left}   {ph:<3}{c['n_manual']:>7}{c['n_auto']:>6}{c['both']:>6}{stat}")
+            row = f"{m:<15}{r['raw']:>6}{r['used']:>6}"
+            for c in autopick.compare(self.pickstore.data, r["picks"]).values():
+                stat = f"{c['median']:>+10.2f}{c['mean']:>+8.2f}{c['std']:>7.2f}{c['within']:>11.0%}" if c["both"] else " " * 36
+                row += f"     {c['n_auto']:>4}{c['both']:>6}{stat}"
+            lb.insert("end", row)
         if not self.auto:
-            lb.insert("end", "", "No automatic picks yet.")
+            lb.insert("end", "No automatic picks yet.")
+        if self.auto_method not in self.auto:
+            self.auto_method = next(iter(self.auto), None)
+        if self.auto_method:
+            lb.selection_set(list(self.auto).index(self.auto_method))
+        self.auto_view.draw()
+
+    def _auto_click(self):
+        sel = self.auto_list.curselection()
+        if sel and self.auto:
+            self.auto_method = list(self.auto)[sel[0]]
+            self.auto_view.draw()
+
+    def auto_curves(self, key):
+        """{curve: percent} of the chosen AI method at this station, empty when there is none; None for a conventional method"""
+        m = self.auto_method
+        if m not in autopick.AI:
+            return None
+        if m not in self.curves:
+            self.curves[m] = autopick.load_curves(self.folder, m)
+        return self.curves[m].get(key, {})
 
     # ---------------------------------------------------------------- 3 location and report
     def _location_tab(self, tab):
