@@ -70,7 +70,7 @@ rm ~/.local/bin/eqpick ~/.local/share/applications/eqpick.desktop          # rem
 | 📍 **Two locators** | **HYPO71PC**, and a grid search with the EDT likelihood that NonLinLoc uses |
 | 📏 **Magnitudes** | MD from the coda length, ML from Wood-Anderson amplitudes |
 | 🌏 **Published solutions** | Paste the address of a USGS or CWA (Taiwan) earthquake page to compare with it |
-| 📄 **Report** | A Word file with map, record section, residuals and tables |
+| 📄 **Report** | A one-page Word file with the station map, the record section and the result table |
 
 ```mermaid
 flowchart LR
@@ -105,7 +105,7 @@ flowchart LR
 
 ![Location and report](docs/location.png)
 
-**Make report** writes the Word file, with figures like these:
+**Make report** writes a one-page Word file: these two figures, and the result table below them:
 
 ![Figures of the report](docs/report.png)
 

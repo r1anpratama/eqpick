@@ -1,8 +1,9 @@
 """The report: figures, tables and text from the manual picks and their HYPO71 solution (picks.prt).  No GUI code here.
 
 Writes <data folder>/report/: fig1..fig5 (png), stations.csv, report.md and, with pandoc, Report_<time>.docx.
+The report is one page: Figures 1 and 2, and Table 1 with the result. The other figures, tables and values are there for your own text.
 Figures and report.md are replaced on every run; a .docx is never overwritten, so your edits are safe.
-The text comes from report_template.md, or from a file with that name in the data folder.
+The text comes from report_template.md, or from a file with that name in the data folder; the page layout from reference.docx.
 """
 import csv
 import datetime as dt
@@ -94,38 +95,45 @@ def figures(d, folder, out, pending):
 
     def save(fig, name):
         fig.tight_layout()
-        fig.savefig(os.path.join(out, name), dpi=200)
+        fig.savefig(os.path.join(out, name), dpi=300)
         plt.close(fig)
 
     # 1 map
-    fig, ax = plt.subplots(figsize=(6, 7.2))
+    matplotlib.rcParams["font.size"] = 8               # Figures 1 and 2 stand side by side and fill the page; the height follows the map
+    la, lo = zip((s["lat"], s["lon"]), *(d["coords"][r["sta"]] for r in rows if r["sta"] in d["coords"]))
+    lim = min(la) - 0.3, max(la) + 0.3, min(lo) - 0.3, max(lo) + 0.3
+    squeeze = math.cos(math.radians(s["lat"]))
+    height = min(7.4, max(5.2, 1.2 + 3.25 * (lim[1] - lim[0]) / (lim[3] - lim[2]) / squeeze))
+    fig, ax = plt.subplots(figsize=(3.85, height))
     with open(os.path.join(HERE, "taiwan_coast.json")) as f:       # shortcut: only Taiwan has a coastline, add a world file when needed
         for line in json.load(f):
             ax.plot(*zip(*line), color="0.45", lw=0.8)
-    for used, face, lab in ((True, "#2563eb", "weight > 0"), (False, "white", "weight 0")):
-        p = [d["coords"][r["sta"]] for r in rows if bool(r["pwt"]) == used and r["sta"] in d["coords"]]
+    used = {r["sta"] for r in rows if r["pwt"]}                    # sets: a station picked on two sensors counts once
+    for names, face, lab in ((used, "#2563eb", "weight > 0"), ({r["sta"] for r in rows} - used, "white", "weight 0")):
+        p = [d["coords"][x] for x in sorted(names) if x in d["coords"]]
         if p:
-            ax.scatter([q[1] for q in p], [q[0] for q in p], marker="^", s=38, c=face, edgecolors="#2563eb", label=f"{len(p)} stations, P {lab}")
+            ax.scatter([q[1] for q in p], [q[0] for q in p], marker="^", s=20, c=face, edgecolors="#2563eb", lw=0.8, label=f"{len(p)} stations, P {lab}")
     if pending:
         p = [d["coords"][x] for x in pending if x in d["coords"]]
-        ax.scatter([q[1] for q in p], [q[0] for q in p], marker="^", s=38, c="0.8", edgecolors="0.5", label=f"{len(p)} stations, not picked")
-    for name in [r["sta"] for r in rows] + pending:
-        if name in d["coords"]:
-            la, lo = d["coords"][name]
-            ax.annotate(name, (lo, la), xytext=(3, 3), textcoords="offset points", fontsize=5.5)
-    ax.plot(s["lon"], s["lat"], "*", c="#dc2626", ms=15, mec="k", mew=0.5, label="This study (HYPO71)")
+        far = sum(not (lim[0] < la < lim[1] and lim[2] < lo < lim[3]) for la, lo in p)
+        ax.scatter([q[1] for q in p], [q[0] for q in p], marker="^", s=20, c="0.8", edgecolors="0.5", lw=0.8, 
+                   label=f"{len(p)} stations, not picked" + (f" ({far} off the map)" if far else ""))
+    for name in used & set(d["coords"]):
+        la, lo = d["coords"][name]
+        ax.annotate(name, (lo, la), xytext=(3, 2), textcoords="offset points", fontsize=6)
+    ax.plot(s["lon"], s["lat"], "*", c="#dc2626", ms=11, mec="k", mew=0.5, label="This study (HYPO71)")
     for c, m in zip(d["refs"], "oDs^v"):
-        ax.plot(c["lon"], c["lat"], m, mfc="none", mec="k", ms=6, label=c["name"])
-    la, lo = zip((s["lat"], s["lon"]), *(d["coords"][x] for x in [r["sta"] for r in rows] + pending if x in d["coords"]))
-    ax.set(xlabel="Longitude (°E)", ylabel="Latitude (°N)", xlim=(min(lo) - 0.3, max(lo) + 0.3), ylim=(min(la) - 0.3, max(la) + 0.3),
-           aspect=1 / math.cos(math.radians(s["lat"])))
-    ax.legend(fontsize=7, loc="upper left")
+        ax.plot(c["lon"], c["lat"], m, mfc="none", mec="k", ms=4.5, mew=0.8, label=c["name"])
+    ax.set(xlabel="Longitude (°E)", ylabel="Latitude (°N)", xlim=lim[2:], ylim=lim[:2], aspect=1 / squeeze)
+    ax.locator_params(nbins=6)
+    ax.legend(fontsize=6.5, loc="upper center", bbox_to_anchor=(0.45, 0), borderaxespad=4.6, ncol=2, frameon=False)      # below the map: it hides nothing
     save(fig, "fig1_station_map.png")
 
     # 2 record section
     sos, size = {}, rows[-1]["dist"] / 45
     end = max(max(p["t"] for ph, p in r["picks"].items() if ph != "F") + rel(r) for r in rows) + 15
-    fig, ax = plt.subplots(figsize=(7, 8))
+    fig, ax = plt.subplots(figsize=(3.1, height))
+    named = -math.inf
     for r in rows:
         tr = trace(folder, r["key"], "Z")
         if tr is None:
@@ -137,17 +145,20 @@ def figures(d, folder, out, pending):
         t = t + rel(r)
         m = (t > -5) & (t < end)
         a = sosfiltfilt(sos[fs], a)[m]
-        ax.plot(t[m], r["dist"] + size * a / np.abs(a).max(), "k", lw=0.35)
+        ax.plot(t[m], r["dist"] + size * a / np.abs(a).max(), "k", lw=0.25)
         for ph, c in COLORS.items():
             if ph in r["picks"]:
                 x = r["picks"][ph]["t"] + rel(r)
-                ax.plot([x, x], [r["dist"] - 0.75 * size, r["dist"] + 0.75 * size], c=c, lw=1.4)
-        ax.text(end * 1.01, r["dist"], r["sta"], fontsize=5.5, va="center")
+                ax.plot([x, x], [r["dist"] - 0.75 * size, r["dist"] + 0.75 * size], c=c, lw=1)
+        if r["dist"] - named > rows[-1]["dist"] / (12 * height):                   # no room for the names of stations at almost the same distance
+            ax.text(end * 1.01, r["dist"], r["sta"], fontsize=5, va="center")
+            named = r["dist"]
     for ph, c in COLORS.items():
         ax.plot([], [], c=c, label=f"{ph} pick")
     ax.set(xlabel="Time after origin (s)", ylabel="Epicentral distance (km)", xlim=(-5, end))
-    ax.legend(loc="lower right")
+    ax.legend(loc="lower right", fontsize=6)
     save(fig, "fig2_record_section.png")
+    matplotlib.rcParams["font.size"] = 10
 
     # 3 picks at the three nearest stations that have P and S
     near = [r for r in rows if "S" in r["picks"]][:3]
@@ -203,7 +214,8 @@ def figures(d, folder, out, pending):
 def report_text(d, folder, n_folder, pending):
     s, rows, cc = d["summary"], d["rows"], d["control"]
     fm = lambda v, p=2: "" if v is None else f"{v:.{p}f}"                       # noqa: E731
-    table = lambda head, body: "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]          # noqa: E731
+    table = lambda head, body: "\n".join(["| " + " | ".join(head) + " |",                                    # noqa: E731
+                                          "|" + "".join("-" * max(3, *(len(str(r[i])) for r in [head, *body])) + "|" for i in range(len(head)))]    # widths
                                          + ["| " + " | ".join(map(str, b)) + " |" for b in body])
     used = [r for r in rows if r["pwt"]]
     nP, nS = len(used), sum(1 for r in rows if r["swt"])
@@ -232,9 +244,9 @@ def report_text(d, folder, n_folder, pending):
     values = dict(
         date=s["date"], time=s["time"], lat=f"{s['lat']:.4f}", lon=f"{s['lon']:.4f}", lat_text=s["lat_text"], lon_text=s["lon_text"],
         depth=fm(s["depth"], 1), md=fm(md), n=s["n"], gap=s["gap"], dmin=fm(s["dmin"], 1), rms=fm(s["rms"]), erh=s["erh"], erz=s["erz"],
-        q=s["qm"][:1], n_folder=n_folder, n_picked=len(rows), n_pending=len(pending), pending=", ".join(pending) or "none", nP=nP, nS=nS,
+        q=s["qm"][:1], n_folder=n_folder, n_picked=len({r["sta"] for r in rows}), n_pending=len(pending), pending=", ".join(pending) or "none", nP=nP, nS=nS,
         ztr=cc["ztr"], xnear=cc["xnear"], xfar=cc["xfar"], pos=cc["pos"],
-        table_result=table(["Solution", "Origin (UTC)", "Lat °N", "Lon °E", "Depth km", "Magnitude", "Epicentre offset km"], comp),
+        table_result=table(["Solution", "Origin (UTC)", "Lat °N", "Lon °E", "Depth km", "Magnitude", "Offset km"], comp),
         table_ml=table(["Relation", "Equation", "ML"], [[n, f"ML = {a:.2f} MD {b:+.2f}", c] for (n, a, b), c in zip(magnitude.MD_ML, conv) if md]
                        + [["**Amplitude, Shin (1993)**", "ML = log10 A - log10 A0, A = vector sum", f"{fm(mag['ml'])}\u00a0±\u00a0{fm(mag['ml_sd'])}"],
                           ["**Amplitude, Guan et al. (2020)**", "ML = log10 A - log10 A0, A = mean", f"{fm(mag['guan'])}\u00a0±\u00a0{fm(mag['guan_sd'])}"]]),
@@ -293,7 +305,7 @@ def make(folder, model):
     docx = None
     if shutil.which("pandoc"):
         docx = f"Report_{dt.datetime.now():%Y%m%d-%H%M%S}.docx"
-        subprocess.run(["pandoc", "report.md", "-o", docx], cwd=out, check=True, capture_output=True)
+        subprocess.run(["pandoc", "report.md", "--reference-doc", os.path.join(HERE, "reference.docx"), "-o", docx], cwd=out, check=True, capture_output=True)
         docx = os.path.join(out, docx)
     return out, docx
 
