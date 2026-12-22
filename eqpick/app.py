@@ -1184,7 +1184,7 @@ class App(ctk.CTk):
         self.res_rows, m = sol["rows"], sol["magnitude"]
         self.lbl_mag.configure(text=(
             f"MD {m['md']:.2f} ± {m['md_sd'] or 0:.2f} from F - P at {m['md_n']} stations.  Converted to ML:  "
-            + ",  ".join(f"{n} {a * m['md'] + b:.2f}" for n, a, b in magnitude.MD_ML) if m["md"] is not None else
+            + ",  ".join(f"{n} {a * m['md'] + b:.2f}" for n, a, b in magnitude.md_to_ml(sol["depth"])) if m["md"] is not None else
             "MD: none, because these picks have no end of coda (F).  The automatic methods pick only P and S.")
             + (f"\nML {m['ml']:.2f} ± {m['ml_sd'] or 0:.2f} from the Wood-Anderson amplitudes of {m['ml_n']} sensors, Shin (1993).  "
                f"With Guan et al. (2020): {m['guan']:.2f}" if m["ml"] is not None else "\nML: none, no horizontal records"))

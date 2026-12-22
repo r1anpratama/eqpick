@@ -157,7 +157,8 @@ def load(folder, model):
         if s:
             out[MANUAL, "HYPO71"] = s
     if out and os.path.isfile(model):
-        coords, amps = gridloc.station_coords(model), magnitude.amplitudes(folder)
+        skip = _read(os.path.join(folder, "ml_exclude.json"), [])                # sensors the user leaves out of ML
+        coords, amps = gridloc.station_coords(model), {k: a for k, a in magnitude.amplitudes(folder).items() if k not in skip}
         for (name, _), v in out.items():
             v["magnitude"] = magnitude.event(v, sets[name], coords, amps)
     order = [MANUAL, *autopick.METHODS]

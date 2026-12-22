@@ -20,6 +20,12 @@ MD_ML = [("Liaw & Tsai (1981)", 1.04, 0.33), ("Yeh et al. (1982)", 0.93, 1.10), 
          ("Pu (2010), Eq. 3.37", 1.10, 0.46), ("Pu (2010), Fig. 3.24", 0.73, 0.99), ("Chang et al. (2021)", 1.21, -0.44)]
 
 
+def md_to_ml(depth):
+    """MD_ML with the relation of Liaw & Tsai (1981, Eqs. 4-6) for this focal depth (km)"""
+    a, b = (1.06, 0.26) if depth < 15 else (0.98, 0.61) if depth < 50 else (0.93, 0.70)
+    return [("Liaw & Tsai (1981)", a, b), *MD_ML[1:]]
+
+
 def duration_magnitude(fmp, dist):
     """HYPO71 default FMAG (TEST 7-9); HYPO71 reads the duration as whole seconds."""
     return -0.87 + 2.0 * math.log10(int(fmp)) + 0.0035 * dist
@@ -76,8 +82,8 @@ def event(sol, picks, coords, amps):
     for k, a in amps.items():
         if k.split(".")[0][:4] in coords and min(a) > 0.1 * max(a):                  # otherwise one horizontal is dead
             d = dist(k)
-            ml[k] = math.log10(math.hypot(*a)) - log_a0(d, sol["depth"])             # CWA: vector sum of the two peaks
-            guan[k] = math.log10(sum(a) / 2) - log_a0(d, sol["depth"], True)         # Richter (1935), Guan: mean of the two peaks
+            ml[k] = math.log10(math.hypot(*a)) - log_a0(d, sol["depth"])             # CWA and Guan: root sum of squares of the two peaks
+            guan[k] = math.log10(math.hypot(*a)) - log_a0(d, sol["depth"], True)
     mid = np.median(list(ml.values())) if ml else 0
     ml = {k: v for k, v in ml.items() if abs(v - mid) <= 1}                          # more than 1 unit off: dead sensor
     out = dict(stations={})
@@ -92,6 +98,7 @@ def event(sol, picks, coords, amps):
 
 if __name__ == "__main__":
     assert abs(duration_magnitude(100, 20) - 3.20) < 0.005                           # worked example
+    assert [md_to_ml(d)[0][1] for d in (10, 15.8, 60)] == [1.06, 0.98, 0.93]
     assert abs(log_a0(100, 0.001) + 3) < 0.1                                         # Richter: 1 mm at 100 km is ML 3
     t = np.arange(0, 100, 0.01)                                                      # 5 Hz, 1 mm/s: displacement v/w times 2800 times the response
     w, w0 = 2 * np.pi * 5, 2 * np.pi / 0.8

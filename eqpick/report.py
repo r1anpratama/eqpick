@@ -229,7 +229,7 @@ def report_text(d, folder, n_folder, pending):
         if "F" in r["picks"]:
             ends.setdefault((tuple(r["ref"]), round(r["picks"]["F"]["t"], 2)), []).append(r["sta"])
     shared = [x for v in ends.values() if len(v) > 2 for x in v]
-    conv = [fm(a * md + b) for _, a, b in magnitude.MD_ML] if md else ["-"]
+    conv = [fm(a * md + b) for _, a, b in magnitude.md_to_ml(s["depth"])] if md else ["-"]
     comp = [["**This study (HYPO71)**", s["time"], f"{s['lat']:.4f}", f"{s['lon']:.4f}", fm(s["depth"], 1), ", ".join(f"{n} {fm(v)}" for n, v in (("MD", md), ("ML", mag["ml"])) if v is not None), "-"]]
     off = lambda lat, lon: fm(float(gridloc.distance(s["lat"], s["lon"], lat, lon)), 1)                    # noqa: E731
     refs, auto = d["refs"], d["auto"]
@@ -243,9 +243,9 @@ def report_text(d, folder, n_folder, pending):
         q=s["qm"][:1], n_folder=n_folder, n_picked=len({r["sta"] for r in rows}), n_pending=len(pending), pending=", ".join(pending) or "none", nP=nP, nS=nS,
         ztr=cc["ztr"], xnear=cc["xnear"], xfar=cc["xfar"], pos=cc["pos"],
         table_result=table(["Solution", "Origin (UTC)", "Lat °N", "Lon °E", "Depth km", "Magnitude", "Offset km"], comp),
-        table_ml=table(["Relation", "Equation", "ML"], [[n, f"ML = {a:.2f} MD {b:+.2f}", c] for (n, a, b), c in zip(magnitude.MD_ML, conv) if md]
+        table_ml=table(["Relation", "Equation", "ML"], [[n, f"ML = {a:.2f} MD {b:+.2f}", c] for (n, a, b), c in zip(magnitude.md_to_ml(s["depth"]), conv) if md]
                        + [["**Amplitude, Shin (1993)**", "ML = log10 A - log10 A0, A = vector sum", f"{fm(mag['ml'])}\u00a0±\u00a0{fm(mag['ml_sd'])}"],
-                          ["**Amplitude, Guan et al. (2020)**", "ML = log10 A - log10 A0, A = mean", f"{fm(mag['guan'])}\u00a0±\u00a0{fm(mag['guan_sd'])}"]]),
+                          ["**Amplitude, Guan et al. (2020)**", "ML = log10 A - log10 A0, A = vector sum", f"{fm(mag['guan'])}\u00a0±\u00a0{fm(mag['guan_sd'])}"]]),
         ml=fm(mag["ml"]), ml_sd=fm(mag["ml_sd"]), ml_n=mag["ml_n"], guan=fm(mag["guan"]), ml_near=mean(ml(True)), ml_far=mean(ml(False)),
         md_cap=mean(cap), md_need=fm((ref["mag"] - 0.03) / 1.12), ml_ref=ref["mag"], ml_low=min(conv), ml_high=max(conv),
         n_layers=d["n_layers"],

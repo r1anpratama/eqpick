@@ -3,3 +3,4 @@ miniforge/
 example/
 data/
 __pycache__/
+/report/

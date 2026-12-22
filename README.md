@@ -133,6 +133,7 @@ Your work is saved in the same folder: `manual_picks.json`, `picks.hpf` (the sam
 ## ⚠️ Good to know
 
 - **ML and the MD-to-ML relations are for Taiwan** (Shin, 1993; Guan et al., 2020). Elsewhere, use another attenuation function in [`magnitude.py`](eqpick/magnitude.py).
+- To leave a bad sensor out of ML, list it in `ml_exclude.json` in the data folder, for example `["ABC.00"]`.
 - The coastline on the report map also covers Taiwan only.
 - The grid search is our own code, not the NonLinLoc program.
 - SAC is version 103.0 of the community edition, the successor of SAC2000.
