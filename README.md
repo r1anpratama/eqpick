@@ -5,18 +5,20 @@
   <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab?logo=python&logoColor=white">
   <img alt="SAC 103" src="https://img.shields.io/badge/SAC-103.0-16a34a">
   <img alt="HYPO71PC" src="https://img.shields.io/badge/HYPO71PC-included-16a34a">
-  <img alt="PhaseNet and EQTransformer" src="https://img.shields.io/badge/AI-PhaseNet%20%7C%20EQTransformer-7c3aed">
+  <img alt="PhaseNet and EQTransformer" src="https://img.shields.io/badge/optional%20pickers-PhaseNet%20%7C%20EQTransformer-64748b">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-38bdf8">
 </p>
 
 <p align="center"><b>From SAC files to a located earthquake and a Word report, in one window.</b><br>
-Pick P and S by hand or automatically, locate with HYPO71, measure the magnitude, and compare everything.</p>
+Pick P and S by hand, locate with HYPO71, measure the magnitude, and compare with automatic methods.</p>
+
+eqpick is a tool for the seismologist, **not an AI picker**. It has no AI model of its own. You make the picks, and HYPO71 calculates the location from them. Automatic pickers, including two published AI models, are optional: they give you something to compare with, and they never change your picks.
 
 ![Picking window](docs/picking.png)
 
 ## 🚀 Install
 
-One command brings everything: SAC, HYPO71, the AI pickers and Python itself. No root password needed.
+One command brings everything: SAC, HYPO71, the automatic pickers and Python itself. No root password needed.
 
 ```bash
 git clone https://github.com/r1anpratama/eqpick.git
@@ -63,25 +65,27 @@ rm ~/.local/bin/eqpick ~/.local/share/applications/eqpick.desktop          # rem
 |---|---|
 | 🖱️ **Manual picking** | P, S and end of coda, with onset (I/E), first motion and weight 0–4, as in SAC |
 | 💾 **Save picks** | Saved after every change. Keep copies of different versions, and open them again |
-| 🎚️ **Filters** | Low-pass, band-pass and high-pass with the corners of SeisComP's picker, or your own |
+| 🎚️ **Filters** | Two low-pass, two band-pass and two high-pass presets, or your own corners. They change only what you see, never the files |
 | 📈 **Real SAC** | One button opens the station in SAC's own `ppk` window and reads your picks back |
-| 🤖 **Six automatic pickers** | STA/LTA, STA/LTA + AIC, kurtosis, AR-AIC, **PhaseNet**, **EQTransformer**. See the picks on the waveforms, and the probability curves of the AI |
-| 🔗 **Association** | Keeps only the picks that fit one earthquake |
+| 🔎 **Automatic pickers to compare with** | Optional. Four conventional: STA/LTA, STA/LTA + AIC, kurtosis, AR-AIC. Two published AI models: PhaseNet, EQTransformer |
+| 🔗 **Association** | Keeps only the automatic picks that fit one earthquake |
 | 📍 **Two locators** | **HYPO71PC**, and a grid search with the EDT likelihood that NonLinLoc uses |
-| 📏 **Magnitudes** | MD from the coda length, ML from Wood-Anderson amplitudes |
+| 📏 **Magnitudes** | MD from the coda length (needs your F picks), ML from Wood-Anderson amplitudes |
 | 🌏 **Published solutions** | Paste the address of a USGS or CWA (Taiwan) earthquake page to compare with it |
-| 📄 **Report** | A one-page Word file with the station map, the record section and the result table |
+| 📄 **Report** | A one-page Word file from your manual picks and their HYPO71 location: station map, record section and result table |
 
 ```mermaid
 flowchart LR
   A[SAC files] --> B[Manual picks]
-  A --> C[Automatic picks] --> D[Association]
+  A -. optional .-> C[Automatic picks] --> D[Association]
   B --> E[HYPO71]
   D --> E
   B --> F[Grid search]
   D --> F
   E --> G[Magnitudes MD, ML]
-  F --> G --> H[Comparison and Word report]
+  F --> G --> H[Comparison]
+  B --> I[Word report]
+  E --> I
 ```
 
 ## 👀 Quick tour
@@ -97,7 +101,7 @@ flowchart LR
 | `Delete` | remove the nearest pick | drag a line | move the pick |
 | `Ctrl+S` | save, and show where | `Ctrl+Shift+S` `Ctrl+O` | save a copy, open a copy |
 
-**2 · Compare with the machines.** All six methods run over all stations. Click a method to see its picks (solid lines) next to yours (dashed), and for the AI methods the probability of P, S and, with EQTransformer, the earthquake. Your manual picks are never changed.
+**2 · Compare, if you want.** Choose any of the six automatic methods and press **Pick automatically**. Click a method to see its picks (solid lines) next to yours (dashed), and for the AI methods the probability of P, S and, with EQTransformer, the earthquake. Your manual picks are never changed.
 
 ![Automatic picking](docs/automatic.png)
 
@@ -105,7 +109,7 @@ flowchart LR
 
 ![Location and report](docs/location.png)
 
-**Make report** writes a one-page Word file: these two figures, and the result table below them:
+**Make report** works after you locate your manual picks with HYPO71. It writes a one-page Word file: these two figures, and the result table below them:
 
 ![Figures of the report](docs/report.png)
 
@@ -133,7 +137,7 @@ Your work is saved in the same folder: `manual_picks.json`, `picks.hpf` (the sam
 ## ⚠️ Good to know
 
 - **ML and the MD-to-ML relations are for Taiwan** (Shin, 1993; Guan et al., 2020). Elsewhere, use another attenuation function in [`magnitude.py`](eqpick/magnitude.py).
-- To leave a bad sensor out of ML, list it in `ml_exclude.json` in the data folder, for example `["ABC.00"]`.
+- ML leaves out a sensor by itself if one horizontal is below 10 % of the other, or if its ML is more than 1 unit from the median. To leave out another bad sensor, list it in `ml_exclude.json` in the data folder, for example `["ABC.00"]`.
 - The coastline on the report map also covers Taiwan only.
 - The grid search is our own code, not the NonLinLoc program.
 - SAC is version 103.0 of the community edition, the successor of SAC2000.
@@ -163,6 +167,7 @@ Please cite the methods that you use.
 | AR-AIC and SAC file tools | [ObsPy](https://github.com/obspy/obspy), Beyreuther et al. (2010) | LGPL-3.0 |
 | Association | after REAL, Zhang et al. (2019) | |
 | Grid search | EDT likelihood after NonLinLoc, Lomax et al. (2000) | |
+| Magnitudes | MD: Lee & Lahr (1975) · ML: Shin (1993), Guan et al. (2020) · MD to ML: Liaw & Tsai (1981), Yeh et al. (1982), Shin (1993), Pu (2010), Chang et al. (2021) | |
 | Coastline | [Natural Earth](https://www.naturalearthdata.com) | public domain |
 
 The code of eqpick itself has the [MIT license](LICENSE). The installer downloads the other programs from their own publishers, under their own licenses; only the HYPO71PC source is copied here.
