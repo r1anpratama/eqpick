@@ -147,6 +147,10 @@ python -m eqpick.example      # synthetic earthquake: within 4 km, depth within 
 python -m eqpick.picks && python -m eqpick.gridloc && python -m eqpick.autopick && python -m eqpick.magnitude
 ```
 
+## 🤝 Contributing
+
+Problems, ideas and code are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to report a problem, where things are in the code, and how to send a change.
+
 ## 📚 Credits
 
 Please cite the methods that you use.
